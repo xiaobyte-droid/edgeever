@@ -1,15 +1,18 @@
 import { TableSelect, TableOption } from "./TableSelect";
-import { SelectOptionBadge } from "./SelectOptionBadge";
+import { TableConditionOptions } from "./TableConditionOptions";
 import { DatePicker } from "./ui/date-picker";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowDownUp,
   ArrowUp,
+  BarChart3,
   CalendarDays,
   ChevronLeft,
   ChevronsUpDown,
   Filter,
+  LayoutGrid,
+  List,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -45,6 +48,7 @@ import {
   TABLE_VIEW_PRESET_KINDS,
   buildNewTableView,
   eligibleTableViewFields,
+  pickDefaultChartGroupField,
   tableViewLayoutKind,
   type TableViewFieldCandidate,
   type TableViewLayoutKind,
@@ -74,7 +78,19 @@ const viewLayoutIcons = {
   grid: Table2,
   board: SquareKanban,
   calendar: CalendarDays,
+  gallery: LayoutGrid,
+  list: List,
+  chart: BarChart3,
 } as const;
+
+const viewLayoutDescriptions: Record<TableViewPresetKind, string> = {
+  grid: "structuredTable.views.descGrid",
+  board: "structuredTable.views.descBoard",
+  calendar: "structuredTable.views.descCalendar",
+  gallery: "structuredTable.views.descGallery",
+  list: "structuredTable.views.descList",
+  chart: "structuredTable.views.descChart",
+};
 
 function IconAction({ label, children, onClick, disabled }: {
   label: string; children: ReactNode; onClick: () => void; disabled?: boolean;
@@ -113,7 +129,12 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
   };
 
   const createView = async (
-    input: { kind: "grid" } | { kind: TableViewLayoutKind; fieldId: string },
+    input:
+      | { kind: "grid" }
+      | { kind: "list" }
+      | { kind: "gallery"; coverFieldId?: string }
+      | { kind: "board" | "calendar"; fieldId: string }
+      | { kind: "chart"; groupFieldId: string; dateGranularity?: "month" },
     targetKey: string,
   ) => {
     if (busy || readOnly) return;
@@ -121,7 +142,20 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
     const baseName = t(`structuredTable.views.${input.kind}`);
     const created = input.kind === "grid"
       ? buildNewTableView({ kind: "grid", baseName, views, defaultViewLabel })
-      : buildNewTableView({ kind: input.kind, fieldId: input.fieldId, baseName, views, defaultViewLabel });
+      : input.kind === "list"
+        ? buildNewTableView({ kind: "list", baseName, views, defaultViewLabel })
+        : input.kind === "gallery"
+          ? buildNewTableView({ kind: "gallery", coverFieldId: input.coverFieldId, baseName, views, defaultViewLabel })
+          : input.kind === "chart"
+            ? buildNewTableView({
+              kind: "chart",
+              groupFieldId: input.groupFieldId,
+              dateGranularity: input.dateGranularity,
+              baseName,
+              views,
+              defaultViewLabel,
+            })
+            : buildNewTableView({ kind: input.kind, fieldId: input.fieldId, baseName, views, defaultViewLabel });
     setPendingTarget(targetKey);
     setError("");
     try {
@@ -139,8 +173,23 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
   const handleSelectPreset = (kind: TableViewPresetKind) => {
     if (busy || readOnly) return;
     setError("");
-    if (kind === "grid") {
-      void createView({ kind: "grid" }, "grid");
+    if (kind === "grid" || kind === "list") {
+      void createView({ kind }, kind);
+      return;
+    }
+    if (kind === "gallery") {
+      const coverFieldId = eligibleTableViewFields(fields, "gallery")[0]?.id;
+      void createView({ kind: "gallery", coverFieldId }, "gallery");
+      return;
+    }
+    if (kind === "chart") {
+      const defaultField = pickDefaultChartGroupField(fields);
+      if (!defaultField) {
+        setPickedLayout("chart");
+        return;
+      }
+      const dateGranularity = defaultField.type === "date" || defaultField.type === "datetime" ? "month" : undefined;
+      void createView({ kind: "chart", groupFieldId: defaultField.id, dateGranularity }, "chart");
       return;
     }
     const candidates = eligibleTableViewFields(fields, kind);
@@ -183,17 +232,23 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
         onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
         onPointerDownOutside={(event) => { if (busy) event.preventDefault(); }}
         onInteractOutside={(event) => { if (busy) event.preventDefault(); }}
-        className="w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-border/80 bg-popover p-3 text-popover-foreground shadow-[var(--shadow-panel)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1"
+        className="w-[26rem] max-w-[calc(100vw-1rem)] rounded-xl border border-border/80 bg-popover p-3 text-popover-foreground shadow-[var(--shadow-panel)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1"
       >
         {pickedLayout === null ? (
           <div>
-            <p className="px-1.5 pb-2 text-xs font-medium text-muted-foreground">
-              {t("structuredTable.views.addTitle")}
-            </p>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="px-1.5 pb-2.5">
+              <p className="text-xs font-medium text-foreground">
+                {t("structuredTable.views.addTitle")}
+              </p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                {t("structuredTable.views.addSubtitle")}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
               {TABLE_VIEW_PRESET_KINDS.map((kind) => {
                 const Icon = viewLayoutIcons[kind];
-                const unavailable = kind !== "grid" && eligibleTableViewFields(fields, kind).length === 0;
+                const unavailable = (kind === "board" || kind === "calendar" || kind === "chart")
+                  && eligibleTableViewFields(fields, kind).length === 0;
                 const isPending = pendingTarget === kind;
                 return (
                   <button
@@ -201,16 +256,21 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
                     type="button"
                     disabled={busy}
                     onClick={() => handleSelectPreset(kind)}
-                    className={`group flex flex-col items-center justify-center gap-2 rounded-lg px-2 py-3 text-[13px] font-medium leading-none transition-colors duration-150 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 ${
+                    className={`group flex items-start gap-2.5 rounded-lg border border-transparent px-2.5 py-2.5 text-left transition-colors duration-150 hover:border-border/70 hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 ${
                       unavailable ? "text-muted-foreground" : "text-foreground"
                     }`}
                   >
-                    <span className="flex size-7 items-center justify-center">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-muted/80 text-foreground/85 transition-colors group-hover:bg-background">
                       {isPending
-                        ? <Loader2 aria-hidden="true" className="size-5 animate-spin text-muted-foreground" />
-                        : <Icon aria-hidden="true" className="size-[22px] stroke-[1.6] transition-transform duration-150 group-hover:scale-[1.04]" />}
+                        ? <Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+                        : <Icon aria-hidden="true" className="size-[18px] stroke-[1.7] transition-transform duration-150 group-hover:scale-[1.04]" />}
                     </span>
-                    <span className="truncate">{t(`structuredTable.views.${kind}`)}</span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate text-[13px] font-medium leading-tight">{t(`structuredTable.views.${kind}`)}</span>
+                      <span className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                        {t(viewLayoutDescriptions[kind])}
+                      </span>
+                    </span>
                   </button>
                 );
               })}
@@ -237,7 +297,7 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
                   : t(`structuredTable.views.${pickedLayout}`)}
               </span>
             </div>
-            {candidates.length > 0 ? (
+            {candidates.length > 0 && (pickedLayout === "board" || pickedLayout === "calendar") ? (
               <div
                 className="grid max-h-56 gap-0.5 overflow-y-auto"
                 role="group"
@@ -262,7 +322,11 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
               </div>
             ) : (
               <p className="rounded-lg bg-muted/60 px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
-                {t(pickedLayout === "board" ? "structuredTable.views.boardNeedsField" : "structuredTable.views.calendarNeedsField")}
+                {t(pickedLayout === "board"
+                  ? "structuredTable.views.boardNeedsField"
+                  : pickedLayout === "calendar"
+                    ? "structuredTable.views.calendarNeedsField"
+                    : "structuredTable.views.chartNeedsField")}
               </p>
             )}
           </div>
@@ -276,6 +340,8 @@ function AddViewPopover({ fields, views, readOnly, onCommit }: Pick<Props, "fiel
     </Popover>
   );
 }
+
+const optionValues = (rule: TableViewFilter) => (!rule.legacy && rule.values) || (rule.value ? [String(rule.value)] : []);
 
 function FilterValue({ field, rule, onChange }: {
   field: TableField; rule: TableViewFilter; onChange: (rule: TableViewFilter) => void;
@@ -296,19 +362,10 @@ function FilterValue({ field, rule, onChange }: {
       </TableSelect>
     );
   }
-  if (field.type === "select" && (rule.operator === "eq" || rule.operator === "neq")) {
-    const options = field.options ?? [];
-    return (
-      <TableSelect className={selectClass} value={value} onValueChange={next => change(next)} aria-label={label}>
-        <TableOption value="">{t("structuredTable.views.chooseOption")}</TableOption>
-        {value && !options.includes(value) && (
-          <TableOption value={value}><SelectOptionBadge value={value} field={field} /></TableOption>
-        )}
-        {options.map((option) => (
-          <TableOption key={option} value={option}><SelectOptionBadge value={option} field={field} /></TableOption>
-        ))}
-      </TableSelect>
-    );
+  if (field.type === "select" && (rule.operator === "eq" || rule.operator === "neq" || rule.operator === "in" || rule.operator === "notIn")) {
+    const operator = rule.operator === "neq" || rule.operator === "notIn" ? "notIn" : "in";
+    return <TableConditionOptions field={field} label={label} values={optionValues(rule)}
+      change={values => onChange({ fieldId: field.id, operator, values })} />;
   }
   const type = field.type === "number" && (!rule.legacy || (rule.operator === "eq" && Number.isFinite(Number(value)))) ? "number"
     : field.type === "date" && (!rule.legacy || (rule.operator === "eq" && /^\d{4}-\d{2}-\d{2}$/.test(value))) ? "date" : "text";
@@ -422,15 +479,18 @@ function ViewDialog({ filterField, mode, fields, views, active, readOnly, onComm
                 const field = byId.get(rule.fieldId);
                 if (!field) return null;
                 const available: readonly TableViewOperator[] = TABLE_VIEW_OPERATORS[field.type];
-                const operators = available.includes(rule.operator) ? available : [...available, rule.operator];
+                const current = field.type !== "select" ? rule.operator : rule.operator === "eq" ? "in" : rule.operator === "neq" ? "notIn" : rule.operator;
+                const operators = available.filter(op => field.type !== "select" || (op !== "eq" && op !== "neq"));
+                if (!operators.includes(current)) operators.push(current);
                 return (
                   <div key={id} className="grid min-w-0 grid-cols-[1fr_1fr_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.7fr)_auto]">
                     <TableSelect className={selectClass} aria-label={t("structuredTable.fieldName")} value={field.id}
                       onValueChange={next => changeFilter(id, newRule(byId.get(next)!))}>
                       {fields.map((option) => <TableOption key={option.id} value={option.id}>{option.name}</TableOption>)}
                     </TableSelect>
-                    <TableSelect className={selectClass} aria-label={t("structuredTable.views.operator")} value={rule.operator}
-                      onValueChange={next => changeFilter(id, newRule(field, next as TableViewOperator))}>
+                    <TableSelect className={selectClass} aria-label={t("structuredTable.views.operator")} value={current}
+                      onValueChange={next => changeFilter(id, next === "in" || next === "notIn"
+                        ? { fieldId: field.id, operator: next, values: optionValues(rule) } : newRule(field, next as TableViewOperator))}>
                       {operators.map((operator) => {
                         const label = field.type === "date" && operator === "lt" ? "before" : field.type === "date" && operator === "gt" ? "after" : operator;
                         return <TableOption key={operator} value={operator}>{t(`structuredTable.operators.${label}`)}</TableOption>;
